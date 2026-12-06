@@ -4,7 +4,6 @@ from Screens.MessageBox import MessageBox
 from Components.ActionMap import ActionMap
 from Components.MenuList import MenuList
 from Components.Sources.StaticText import StaticText
-
 from config_store import load_config, DEFAULT_BACKUP_DIR
 from bouquet_manager import list_iptv_bouquets, enable_relay_for_bouquets, restore_direct_bouquets
 from service_control import reload_enigma2_bouquets, reload_daemon_config
@@ -12,7 +11,7 @@ from service_control import reload_enigma2_bouquets, reload_daemon_config
 
 class IPTVLineShareBouquetsScreen(Screen):
     skin = """
-    <screen name="IPTVLineShareBouquetsScreen" position="center,center" size="980,580" title="IPTVLineShare - Gestor de Bouquets">
+    <screen name="IPTVLineShareBouquetsScreen" position="center,center" size="980,580" title="IPTVLineShare - Bouquet Manager">
         <widget name="list" position="20,20" size="940,460" scrollbarMode="showOnDemand" itemHeight="36" />
         <widget source="key_red" render="Label" position="20,510" size="220,40" font="Regular;21" foregroundColor="#ff4444" halign="center" />
         <widget source="key_green" render="Label" position="260,510" size="260,40" font="Regular;21" foregroundColor="#44ff44" halign="center" />
@@ -23,9 +22,9 @@ class IPTVLineShareBouquetsScreen(Screen):
     def __init__(self, session):
         Screen.__init__(self, session)
         self.cfg = load_config()
-        self["key_red"] = StaticText("Cerrar")
-        self["key_green"] = StaticText("Pasar a Modo Relay")
-        self["key_yellow"] = StaticText("Restaurar Directo")
+        self["key_red"] = StaticText("Close")
+        self["key_green"] = StaticText("Switch to Relay Mode")
+        self["key_yellow"] = StaticText("Restore Direct Mode")
         self["list"] = MenuList([])
         self.bouquets = []
         self._refresh()
@@ -41,10 +40,10 @@ class IPTVLineShareBouquetsScreen(Screen):
         self.bouquets = list_iptv_bouquets()
         items = []
         for b in self.bouquets:
-            tag = "[RELAY 8888]" if b["is_relay"] else "[DIRECTO]"
+            tag = "[RELAY]" if b["is_relay"] else "[DIRECT]"
             items.append((f"{tag}  {b['name']}  ({b['file']})", b))
         if not items:
-            items.append(("No se encontraron bouquets IPTV", None))
+            items.append(("No IPTV bouquets found in /etc/enigma2", None))
         self["list"].setList(items)
 
     def convert_selected(self):
@@ -62,7 +61,12 @@ class IPTVLineShareBouquetsScreen(Screen):
         reload_enigma2_bouquets()
         reload_daemon_config(int(self.cfg.get("port", 8888)))
         self._refresh()
-        self.session.open(MessageBox, f"Bouquet pasado a Relay ({conv} actualizado, {total} canales mapeados).", MessageBox.TYPE_INFO, timeout=3)
+        self.session.open(
+            MessageBox,
+            f"Bouquet switched to Relay mode ({conv} updated, {total} channels mapped).",
+            MessageBox.TYPE_INFO,
+            timeout=3,
+        )
 
     def restore_selected(self):
         cur = self["list"].getCurrent()
@@ -72,4 +76,9 @@ class IPTVLineShareBouquetsScreen(Screen):
         res = restore_direct_bouquets([b["path"]], self.cfg.get("channel_map_file"), DEFAULT_BACKUP_DIR)
         reload_enigma2_bouquets()
         self._refresh()
-        self.session.open(MessageBox, f"Bouquet restaurado a conexion directa ({res}).", MessageBox.TYPE_INFO, timeout=3)
+        self.session.open(
+            MessageBox,
+            f"Bouquet restored to Direct mode ({res}).",
+            MessageBox.TYPE_INFO,
+            timeout=3,
+        )

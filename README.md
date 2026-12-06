@@ -1,19 +1,23 @@
 # IPTVLineShare (Enigma2 / OpenViX)
 
-Plugin para receptores **Enigma2 / OpenViX** (probado en **Vu+ Solo 4K** con Python 3.14) que permite **compartir una Ãºnica lÃ­nea IPTV** entre el receptor principal (**Master**) y hasta **3 dispositivos esclavos** en red local (otros decos Enigma2 como Vu+ Duo o reproductores VLC/Smart TV), con soporte de **Espejo (Mirror)** y **Zapping sincronizado**.
+An Enigma2 / OpenViX plugin (developed on Vu+ Solo 4K, Python 3) to share a single IPTV subscription line between a Master receiver and up to 3 Slave devices on your LAN (other Enigma2 boxes like Vu+ Duo, or passive players such as VLC / Smart TVs), featuring Mirror mode and synchronized zapping.
 
-## CaracterÃ­sticas principales
-- **InstalaciÃ³n solo en el receptor Master:** los decos esclavos Enigma2 se controlan por OpenWebif sin instalar nada en ellos.
-- **Hasta 3 esclavos configurables** (IP, nombre, tipo Enigma2 o Pasivo, permiso para cambiar el canal al Master).
-- **Motor FFmpeg con Watchdog y `killpg`:** evita procesos zombis que bloqueen tu Ãºnica conexiÃ³n IPTV durante la noche.
-- **PolÃ­ticas de sincronizaciÃ³n:**
-  - `bidirectional`: cualquier dispositivo autorizado cambia el canal de todos.
-  - `slave_when_standby`: los esclavos cambian libremente si el Master estÃ¡ en Standby.
-  - `master_only`: solo el Master decide el canal.
-- **Gestor seguro de Bouquets:** activa/desactiva el modo Relay convirtiendo los bouquets entre URL directa y `127.0.0.1:8888` con copia de seguridad automÃ¡tica.
-- **ExportaciÃ³n automÃ¡tica para Esclavos:** sirve `http://<MASTER_IP>:8888/slave/bouquet.tv` y `http://<MASTER_IP>:8888/slave.m3u`.
+## Key Features
+- Master-only installation: Slave Enigma2 receivers are controlled remotely via OpenWebif without installing any plugin on them.
+- Up to 3 configurable Slave devices: independent IP, name, device type (Enigma2 or Passive), and permission to zap the Master.
+- VPN-aware LAN IP detection & warning: avoids routing local slave mirror traffic to VPN tunnel interfaces (tun0, wg0).
+- Crash-proof FFmpeg Relay Daemon: uses select() stream watchdog, process-group cleanup (os.killpg), immediate header flushing, and rotating logs (/tmp/iptvlineshare.log).
+- Sync Policies:
+  - bidirectional: any authorized box can zap all synced TVs.
+  - slave_when_standby: slaves can freely zap when Master is in Standby; Master takes priority when awake.
+  - master_only: strict Master mirror control.
+- Safe Bouquet Switcher: toggles Enigma2 bouquets between Direct mode and Local Relay (127.0.0.1:8888) with automatic backups.
+- Built-in Slave Exports: serves ready-to-use http://MASTER_LAN_IP:8888/slave/bouquet.tv and http://MASTER_LAN_IP:8888/slave.m3u.
 
-## Desarrollo en Visual Studio 2026
-1. Abre la carpeta `C:\dev\IPTVLineShare` en **Visual Studio 2026** (carga de trabajo *Desarrollo de Python*).
-2. Ejecuta los tests unitarios en Windows: `python -m unittest discover -s tests`
-3. Edita la IP de tu receptor en `scripts\deploy.ps1` y ejecÃºtalo para desplegar por SSH/SCP al Vu+ Solo 4K.
+## Development in Visual Studio 2026
+1. Open C:\dev\IPTVLineShare in Visual Studio (with the Python development workload).
+2. Run unit tests locally on Windows:
+    python -m unittest discover -s tests -v
+
+3. Deploy to your Master receiver:
+    .\scripts\deploy.ps1 -BoxIP 192.168.1.169 -RestartGUI

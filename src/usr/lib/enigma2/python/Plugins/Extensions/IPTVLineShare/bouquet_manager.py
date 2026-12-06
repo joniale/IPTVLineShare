@@ -33,7 +33,7 @@ def list_iptv_bouquets(enigma2_dir=ENIGMA2_DIR):
     return results
 
 
-def enable_relay_for_bouquets(bouquet_paths, relay_port, master_lan_ip, map_file, backup_dir, enigma2_dir=ENIGMA2_DIR):
+def enable_relay_for_bouquets(bouquet_paths, relay_port, master_lan_ip, map_file, backup_dir):
     os.makedirs(backup_dir, exist_ok=True)
     os.makedirs(os.path.dirname(map_file), exist_ok=True)
 
@@ -59,12 +59,14 @@ def enable_relay_for_bouquets(bouquet_paths, relay_port, master_lan_ip, map_file
         changed = False
         for line in lines:
             if line.startswith("#SERVICE "):
-                m = re.match(r"^(#SERVICE\s+)([^:]+:[^:]+:[^:]+:[^:]+:[^:]+:[^:]+:[^:]+:[^:]+:[^:]+:[^:]+:)(http%3[aA]//[^:]+)(:.*)?$", line.rstrip("\r\n"))
+                m = re.match(
+                    r"^(#SERVICE\s+)([^:]+:[^:]+:[^:]+:[^:]+:[^:]+:[^:]+:[^:]+:[^:]+:[^:]+:[^:]+:)(http%3[aA]//[^:]+)(:.*)?$",
+                    line.rstrip("\r\n"),
+                )
                 if m:
                     prefix, sref_hdr, enc_url, tail = m.groups()
                     tail = tail or ""
                     dec_url = urllib.parse.unquote(enc_url)
-                    # Extraer stream_id al final de /live/.../12345.ts o .m3u8
                     m_id = re.search(r"/(\d+)\.(?:ts|m3u8)$", dec_url, re.I)
                     if m_id and f"127.0.0.1:{relay_port}/live/" not in dec_url:
                         sid = m_id.group(1)
@@ -72,8 +74,8 @@ def enable_relay_for_bouquets(bouquet_paths, relay_port, master_lan_ip, map_file
                         solo_sref = f"{sref_hdr}http%3A//127.0.0.1%3A{relay_port}/live/{sid}.ts{tail}"
                         duo_sref = f"4097:0:1:0:0:{sid}:0:0:0:0:http%3A//{master_lan_ip}%3A{relay_port}/live/{sid}.ts{tail}"
                         channel_map[sid] = {
-                            "url": dec_url,
                             "name": ch_name,
+                            "url": dec_url,
                             "solo": solo_sref,
                             "duo": duo_sref,
                         }
@@ -110,14 +112,16 @@ def restore_direct_bouquets(bouquet_paths, map_file, backup_dir):
             restored += 1
             continue
 
-        # Fallback: reconstruir desde channel_map
         with open(bpath, "r", encoding="utf-8", errors="ignore") as f:
             lines = f.readlines()
         new_lines = []
         changed = False
         for line in lines:
-            m = re.match(r"^(#SERVICE\s+[^:]+:[^:]+:[^:]+:[^:]+:[^:]+:[^:]+:[^:]+:[^:]+:[^:]+:[^:]+:)http%3[aA]//127\.0\.0\.1%3[aA]\d+/live/(\d+)\.ts(:.*)?$", line.rstrip("\r\n"))
-            if m and m.group(2) in channel_map:
+            m = re.match(
+                r"^(#SERVICE\s+[^:]+:[^:]+:[^:]+:[^:]+:[^:]+:[^:]+:[^:]+:[^:]+:[^:]+:[^:]+:)http%3[aA]//127\.0\.0\.1%3[aA]\d+/live/(\d+)\.ts(:.*)?$",
+                line.rstrip("\r\n"),
+            )
+            if m and m.group(2) in channel_map and channel_map[m.group(2)].get("url"):
                 hdr, sid, tail = m.groups()
                 tail = tail or ""
                 enc = urllib.parse.quote(channel_map[sid]["url"], safe="/")
