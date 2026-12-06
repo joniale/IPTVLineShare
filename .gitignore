@@ -1,0 +1,11 @@
+__pycache__/
+*.py[cod]
+*.pyo
+*.ipk
+*.tar.gz
+.vs/
+.vscode/
+*.user
+build/
+dist/
+local_secrets.json

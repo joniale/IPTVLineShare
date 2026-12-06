@@ -1,0 +1,36 @@
+#!/bin/sh
+DAEMON="/usr/lib/enigma2/python/Plugins/Extensions/IPTVLineShare/relay_daemon.py"
+PIDFILE="/var/run/iptvlineshare.pid"
+
+case "$1" in
+    start)
+        echo "Iniciando IPTVLineShare..."
+        start-stop-daemon -S -b -m -p "$PIDFILE" -x /usr/bin/python3 -- "$DAEMON"
+        ;;
+    stop)
+        echo "Deteniendo IPTVLineShare..."
+        start-stop-daemon -K -p "$PIDFILE" 2>/dev/null || true
+        pkill -9 -f "IPTVLineShare/relay_daemon.py" 2>/dev/null || true
+        pkill -9 -f "iptv_relay.py" 2>/dev/null || true
+        rm -f "$PIDFILE"
+        ;;
+    restart)
+        $0 stop
+        sleep 1
+        $0 start
+        ;;
+    status)
+        if pgrep -f "IPTVLineShare/relay_daemon.py" >/dev/null; then
+            echo "IPTVLineShare corriendo (PID $(pgrep -f 'IPTVLineShare/relay_daemon.py'))"
+            exit 0
+        else
+            echo "IPTVLineShare detenido"
+            exit 1
+        fi
+        ;;
+    *)
+        echo "Uso: $0 {start|stop|restart|status}"
+        exit 1
+        ;;
+esac
+exit 0
