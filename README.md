@@ -152,7 +152,7 @@ Or run via SSH on the Master:
 ## Support & Donations
 If this project saves your single-connection IPTV line, feel free to support development:
 * **Ko-fi:** https://ko-fi.com/joniale
-* 
+
 ---
 
 ## Troubleshooting
