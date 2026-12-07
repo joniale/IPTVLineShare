@@ -149,6 +149,10 @@ Or run via SSH on the Master:
 2. On the Vu+ Duo, open bouquet **`00 - VER SALON (ESPEJO)`** and select **`MIRROR LIVING ROOM (Master)`**.
 3. Zap channels using the Solo 4K remote (IPTV -> IPTV, and IPTV <-> Satellite). On legacy boxes like the Vu+ Duo, GStreamer takes ~7 s to complete its internal `STOP` before automatically reconnecting to the new channel (`Re-zapping Mirror` + `Mirror re-zap response: OK` in the log).
 
+## Support & Donations
+If this project saves your single-connection IPTV line, feel free to support development:
+* **Ko-fi:** https://ko-fi.com/joniale
+* 
 ---
 
 ## Troubleshooting
