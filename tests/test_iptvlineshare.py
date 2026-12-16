@@ -11,6 +11,7 @@ SRC_PLUGIN = os.path.abspath(
 sys.path.insert(0, SRC_PLUGIN)
 
 import bouquet_manager
+import bouquet_watcher
 import config_store
 import relay_daemon
 import slave_sync
@@ -58,6 +59,17 @@ class FakeFTPTransport:
         return "<e2state>True</e2state>"
 
 
+class FakeClock:
+    def __init__(self, initial=100.0):
+        self.now = initial
+
+    def __call__(self):
+        return self.now
+
+    def advance(self, seconds):
+        self.now += seconds
+
+
 class TestIPTVLineShare(unittest.TestCase):
     def test_parse_linux_interfaces_ignores_vpn_tunnels(self):
         sample = (
@@ -99,6 +111,103 @@ class TestIPTVLineShare(unittest.TestCase):
             self.assertEqual(restored, 1)
             with open(bpath, "r", encoding="utf-8") as f:
                 self.assertEqual(f.read(), original)
+
+    def test_bouquet_watcher_debounce_and_bmx_conversion(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            e2_dir = os.path.join(tmp, "enigma2")
+            cfg_dir = os.path.join(e2_dir, "iptvlineshare")
+            bak_dir = os.path.join(cfg_dir, "backups")
+            os.makedirs(cfg_dir, exist_ok=True)
+            cfg_path = os.path.join(cfg_dir, "config.json")
+            map_path = os.path.join(cfg_dir, "channel_map.json")
+            log_path = os.path.join(tmp, "watcher.log")
+
+            cfg = config_store.default_config()
+            cfg["master_lan_ip"] = "192.168.1.169"
+            cfg["bouquet_debounce_sec"] = 10
+            cfg["channel_map_file"] = map_path
+            cfg["auto_convert_bmx"] = True
+            config_store.save_config(cfg, cfg_path)
+
+            sat_path = os.path.join(e2_dir, "userbouquet.sat_astra.tv")
+            with open(sat_path, "w", encoding="utf-8") as f:
+                f.write("#NAME Astra\n#SERVICE 1:0:19:2B8E:3F2:1:C00000:0:0:0::3sat HD\n")
+
+            clock = FakeClock(100.0)
+            reloads = {"enigma2": 0, "daemon": 0}
+            watcher = bouquet_watcher.BouquetWatcher(
+                enigma2_dir=e2_dir,
+                config_path=cfg_path,
+                backup_dir=bak_dir,
+                log_file=log_path,
+                on_reload_enigma2=lambda: reloads.__setitem__("enigma2", reloads["enigma2"] + 1),
+                on_reload_daemon=lambda port: (reloads.__setitem__("daemon", reloads["daemon"] + 1), True)[1],
+                now_fn=clock,
+                run_async=False,
+                check_on_startup=False,
+            )
+
+            # Simulate BMX writing first bouquet at t=102
+            clock.advance(2.0)
+            bmx_de = os.path.join(e2_dir, "userbouquet.bouquetmakerxtream_live_DE.tv")
+            with open(bmx_de, "w", encoding="utf-8") as f:
+                f.write(
+                    "#NAME Germany\n"
+                    "#SERVICE 5002:0:1:0:5928:261d:0:0:0:0:http%3A//tv.example%3A80/live/u/p/22824.m3u8:Das Erste HD DE\n"
+                )
+            watcher.poll()
+            self.assertEqual(reloads["enigma2"], 0)
+
+            # After 6s (before 10s settle), BMX writes second bouquet -> must reset debounce!
+            clock.advance(6.0)
+            bmx_es = os.path.join(e2_dir, "userbouquet.bouquetmakerxtream_live_ES.tv")
+            with open(bmx_es, "w", encoding="utf-8") as f:
+                f.write(
+                    "#NAME Spain\n"
+                    "#SERVICE 5002:0:1:2:ab95:261d:0:0:0:0:http%3A//tv.example%3A80/live/u/p/174995.m3u8:DAZN MotoGP ES\n"
+                )
+            watcher.poll()
+            self.assertEqual(reloads["enigma2"], 0)
+
+            # 8s after second write -> still within 10s settle window, must NOT convert yet
+            clock.advance(8.0)
+            watcher.poll()
+            self.assertEqual(reloads["enigma2"], 0)
+
+            # +3s (total 11s quiet after last write) -> converts both, reloads daemon & Enigma2
+            clock.advance(3.0)
+            watcher.poll()
+            self.assertEqual(reloads["daemon"], 1)
+            self.assertEqual(reloads["enigma2"], 1)
+
+            with open(bmx_de, "r", encoding="utf-8") as f:
+                self.assertIn("http%3A//127.0.0.1%3A8888/live/22824.ts", f.read())
+            with open(bmx_es, "r", encoding="utf-8") as f:
+                self.assertIn("http%3A//127.0.0.1%3A8888/live/174995.ts", f.read())
+            with open(sat_path, "r", encoding="utf-8") as f:
+                self.assertIn("1:0:19:2B8E:3F2:1:C00000:0:0:0::3sat HD", f.read())
+
+            # Next poll must NOT re-trigger on watcher's own writes
+            clock.advance(15.0)
+            watcher.poll()
+            self.assertEqual(reloads["enigma2"], 1)
+            self.assertEqual(reloads["daemon"], 1)
+
+            # Excluded bouquet must NOT be auto-converted if overwritten by BMX
+            cfg["excluded_bouquets"] = ["userbouquet.bouquetmakerxtream_live_ES.tv"]
+            config_store.save_config(cfg, cfg_path)
+            watcher.invalidate_config()
+            with open(bmx_es, "w", encoding="utf-8") as f:
+                f.write(
+                    "#NAME Spain\n"
+                    "#SERVICE 5002:0:1:2:ab95:261d:0:0:0:0:http%3A//tv.example%3A80/live/u/p/174995.m3u8:DAZN MotoGP ES\n"
+                )
+            clock.advance(2.0)
+            watcher.poll()
+            clock.advance(11.0)
+            watcher.poll()
+            with open(bmx_es, "r", encoding="utf-8") as f:
+                self.assertIn("http%3A//tv.example%3A80/live/u/p/174995.m3u8", f.read())
 
     def test_openwebif_unquote_parses_single_and_double_encoded_port(self):
         ow = relay_daemon.OpenWebifClient()

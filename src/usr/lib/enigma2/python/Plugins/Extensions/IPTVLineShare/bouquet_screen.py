@@ -4,7 +4,7 @@ from Screens.MessageBox import MessageBox
 from Components.ActionMap import ActionMap
 from Components.MenuList import MenuList
 from Components.Sources.StaticText import StaticText
-from config_store import load_config, DEFAULT_BACKUP_DIR
+from config_store import load_config, save_config, DEFAULT_BACKUP_DIR
 from bouquet_manager import list_iptv_bouquets, enable_relay_for_bouquets, restore_direct_bouquets
 from service_control import reload_enigma2_bouquets, reload_daemon_config
 
@@ -37,7 +37,9 @@ class IPTVLineShareBouquetsScreen(Screen):
         }, -2)
 
     def _refresh(self):
-        self.bouquets = list_iptv_bouquets()
+        self.cfg = load_config()
+        port = int(self.cfg.get("port", 8888))
+        self.bouquets = list_iptv_bouquets(relay_port=port)
         items = []
         for b in self.bouquets:
             tag = "[RELAY]" if b["is_relay"] else "[DIRECT]"
@@ -46,11 +48,27 @@ class IPTVLineShareBouquetsScreen(Screen):
             items.append(("No IPTV bouquets found in /etc/enigma2", None))
         self["list"].setList(items)
 
+    def _mark_bouquet_mode(self, filename, relay_enabled):
+        managed = list(self.cfg.get("managed_bouquets") or [])
+        excluded = list(self.cfg.get("excluded_bouquets") or [])
+        if relay_enabled:
+            if filename not in managed:
+                managed.append(filename)
+            excluded = [x for x in excluded if x != filename]
+        else:
+            managed = [x for x in managed if x != filename]
+            if filename not in excluded:
+                excluded.append(filename)
+        self.cfg["managed_bouquets"] = managed
+        self.cfg["excluded_bouquets"] = excluded
+        save_config(self.cfg)
+
     def convert_selected(self):
         cur = self["list"].getCurrent()
         if not cur or not cur[1]:
             return
         b = cur[1]
+        self._mark_bouquet_mode(b["file"], relay_enabled=True)
         conv, total = enable_relay_for_bouquets(
             [b["path"]],
             int(self.cfg.get("port", 8888)),
@@ -73,6 +91,7 @@ class IPTVLineShareBouquetsScreen(Screen):
         if not cur or not cur[1]:
             return
         b = cur[1]
+        self._mark_bouquet_mode(b["file"], relay_enabled=False)
         res = restore_direct_bouquets([b["path"]], self.cfg.get("channel_map_file"), DEFAULT_BACKUP_DIR)
         reload_enigma2_bouquets()
         self._refresh()

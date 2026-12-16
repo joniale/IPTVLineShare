@@ -24,6 +24,11 @@ Instead of letting each TV open its own connection to the IPTV provider (which t
   - Anti ping-pong zap protection (`zap_guard` and `master_zap_guard`) preventing rapid `ExtEPlayer3` (`5002`) or slave `4097` retries from reverting the channel mid-zap.
   - Iterative OpenWebif URL unquoting (handles double-encoded `%253a` -> `%3a` -> `:`).
   - Active in-memory tracking of Mirror clients, ensuring older OpenWebif builds (such as OpenViX 5.1) where `/web/getcurrent` returns an empty service reference for `4097` streams still get re-zapped properly using `STOP_SREF` first with an extended `12 s` timeout for legacy GStreamer teardown, plus clean IPTV <-> Satellite transitions.
+- **Automatic Bouquet Watcher & Debounce (`bouquet_watcher.py`):**
+  - Monitors `/etc/enigma2/userbouquet.*.tv` and `bouquets.tv` via lightweight VFS `stat` polling (`os.scandir`, zero HDD spin-up) inside Enigma2's session (`WHERE_AUTOSTART` / `WHERE_SESSIONSTART`).
+  - Applies a configurable settle/debounce delay (`bouquet_debounce_sec: 10` s default, range `5–60` s) so tools like **BouquetMakerXtream (BMX)** finish writing all categories before conversion begins, avoiding race conditions or half-written bouquets.
+  - Atomically converts updated BMX/managed IPTV bouquets back to local Relay mode, refreshes pre-relay backups in `/etc/enigma2/iptvlineshare/backups/`, updates `channel_map.json`, reloads `relay_daemon` (`/control/reload`), optionally pushes updated bouquets to Enigma2 slaves (`auto_sync_slaves_mode`), and calls `eDVBDB.getInstance().reloadBouquets()` safely on Enigma2's main thread without interrupting TV playback.
+  - Respects bouquets manually restored to `[DIRECT]` mode via `excluded_bouquets`.
 - **Configurable Sync Policies (`sync_policy`):**
   - `bidirectional`: both the Master and authorized slaves (`allow_zap_master`) can switch channels and sync all other devices.
   - `slave_when_standby`: slaves can zap only while the Master is in Standby.
@@ -55,7 +60,7 @@ Instead of letting each TV open its own connection to the IPTV provider (which t
 
 This project has been tested and verified in a live setup with:
 
-- **Master Receiver:** Vu+ Solo 4K (ARM), OpenViX, Python 3.14, FFmpeg (`Lavf62.12.102`), active VPN interface (`tun0`) alongside local LAN IP, `5002` (`ServiceApp` / `ExtEPlayer3`) bouquets.
+- **Master Receiver:** Vu+ Solo 4K (ARM), OpenViX 6.9, Python 3.14.7, FFmpeg (`Lavf62.12.102`), active VPN interface (`tun0`) alongside local LAN IP, `5002` (`ServiceApp` / `ExtEPlayer3`) bouquets managed by `BouquetMakerXtream`.
 - **Slave Enigma2 Receiver:** Vu+ Duo (legacy MIPS), OpenViX 5.1.006 (`2017-12-20`), Python 2.7.13, `4097` player, FTP (`:21`) and OpenWebif (`:80`), **with no plugin installed on the slave**.
 - **Passive Test Client (PC):** Windows with VLC Media Player and `curl.exe`.
 - **IPTV Provider:** Xtream panel with `max_connections: 1` (continuous `.ts` and `.m3u8` streams).
@@ -80,20 +85,20 @@ If any `.py` file or `/etc/init.d/iptvlineshare` was edited with Windows CRLF li
     done
 
 ### Option B: Build and Install `.ipk` Package
-Note that `scripts/build_ipk.sh` lives in the repository root (it is not copied to `/usr/lib/...` by `deploy.ps1`). To build the `.ipk` on Linux/WSL or directly on the receiver, copy `src` and `scripts` to `/tmp/IPTVLineShare` first:
+You can build the `.ipk` directly on Windows/Linux using Python:
+
+    python scripts/build_ipk.py
+
+Or on the receiver / Linux using `build_ipk.sh` (requires `ar` from `binutils`):
 
     ssh root@192.168.1.169 "mkdir -p /tmp/IPTVLineShare"
     scp -r .\src .\scripts root@192.168.1.169:/tmp/IPTVLineShare/
-
-Then on the receiver (requires `ar` from `binutils`), normalize line endings and run `build_ipk.sh`:
-
     find /tmp/IPTVLineShare -type f \( -name "*.py" -o -name "*.sh" -o -name "iptvlineshare" \) -exec sh -c 'tr -d "\r" < "$1" > "$1.tmp" && mv "$1.tmp" "$1"' _ {} \;
-    cd /tmp/IPTVLineShare/scripts
-    sh build_ipk.sh
+    cd /tmp/IPTVLineShare/scripts && sh build_ipk.sh
 
-This builds `enigma2-plugin-extensions-iptvlineshare_1.0.0_all.ipk` in `/tmp/IPTVLineShare/`. Install on the Master with:
+This builds `enigma2-plugin-extensions-iptvlineshare_1.1.0_all.ipk`. Install on the Master with:
 
-    opkg install /tmp/IPTVLineShare/enigma2-plugin-extensions-iptvlineshare_1.0.0_all.ipk
+    opkg install /tmp/enigma2-plugin-extensions-iptvlineshare_1.1.0_all.ipk
     update-rc.d iptvlineshare defaults 99
     /etc/init.d/iptvlineshare start
 
@@ -105,6 +110,7 @@ This builds `enigma2-plugin-extensions-iptvlineshare_1.0.0_all.ipk` in `/tmp/IPT
 2. Go to **Settings**:
    - Ensure **Master LAN IP** is your local router IP (e.g. `192.168.1.169`), **never** a VPN tunnel IP (`172.20.x.x`). Use **Blue (`Auto-Detect LAN IP`)** if needed.
    - Set **Sync Policy** (`bidirectional`, `slave_when_standby`, or `master_only`) and **Watchdog Freeze Timeout** (`18` s recommended).
+   - Enable **Auto-Convert Updated IPTV Bouquets (BMX)** (`Yes` recommended) and **Bouquet Settle Delay** (`10` s recommended) so automatic or manual BouquetMakerXtream updates stay in Relay mode automatically.
    - Enable **Slave 1** (e.g. Vu+ Duo), set its LAN IP, type `Enigma2 (OpenWebif)`, `Allow Zap Master`, and its **FTP User / FTP Password** (required for pushing/cleaning bouquets from the Master).
    - Press **Green (`Save`)**.
 3. Open **Manage Bouquets (Switch Relay / Restore Direct)**, select your Master IPTV bouquets, and press **Green (`Switch to Relay Mode`)** to rewrite them to `127.0.0.1:8888` and generate `channel_map.json`.

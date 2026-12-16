@@ -66,6 +66,16 @@ class IPTVLineShareConfigScreen(ConfigListScreen, Screen):
         self.c_watchdog = ConfigInteger(default=int(self.cfg.get("watchdog_sec", 18)), limits=(3, 60))
         self.c_mirror_name = ConfigText(default=str(self.cfg.get("mirror_channel_name", "MIRROR LIVING ROOM (Master)")), fixed_size=False)
         self.c_watch_sat = ConfigYesNo(default=bool(self.cfg.get("mirror_watch_sat", True)))
+        self.c_auto_bmx = ConfigYesNo(default=bool(self.cfg.get("auto_convert_bmx", True)))
+        self.c_debounce = ConfigInteger(default=int(self.cfg.get("bouquet_debounce_sec", 10)), limits=(5, 60))
+        self.c_auto_slave_push = ConfigSelection(
+            default=self.cfg.get("auto_sync_slaves_mode", "off"),
+            choices=[
+                ("off", "Off (update Master only)"),
+                ("mirror_only", "Push Mirror Only"),
+                ("mirror_and_iptv", "Push Mirror + IPTV Bouquets"),
+            ],
+        )
 
         self.slave_widgets = []
         for idx, sl in enumerate(self.cfg["slaves"]):
@@ -103,6 +113,9 @@ class IPTVLineShareConfigScreen(ConfigListScreen, Screen):
             getConfigListEntry("Watchdog Freeze Timeout (seconds)", self.c_watchdog),
             getConfigListEntry("Mirror Channel Name", self.c_mirror_name),
             getConfigListEntry("Sync Mirror when Master watches Satellite", self.c_watch_sat),
+            getConfigListEntry("Auto-Convert Updated IPTV Bouquets (BMX)", self.c_auto_bmx),
+            getConfigListEntry("Bouquet Settle Delay (seconds)", self.c_debounce),
+            getConfigListEntry("Auto-Push Bouquets to Slaves on Update", self.c_auto_slave_push),
         ]
         for idx, sw in enumerate(self.slave_widgets):
             n = idx + 1
@@ -155,6 +168,9 @@ class IPTVLineShareConfigScreen(ConfigListScreen, Screen):
         self.cfg["watchdog_sec"] = int(self.c_watchdog.value)
         self.cfg["mirror_channel_name"] = self.c_mirror_name.value.strip()
         self.cfg["mirror_watch_sat"] = bool(self.c_watch_sat.value)
+        self.cfg["auto_convert_bmx"] = bool(self.c_auto_bmx.value)
+        self.cfg["bouquet_debounce_sec"] = int(self.c_debounce.value)
+        self.cfg["auto_sync_slaves_mode"] = self.c_auto_slave_push.value
 
         for idx, sw in enumerate(self.slave_widgets):
             self.cfg["slaves"][idx]["enabled"] = bool(sw["enabled"].value)

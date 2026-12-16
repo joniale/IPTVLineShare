@@ -16,11 +16,60 @@ from Components.Sources.StaticText import StaticText
 from enigma import eTimer
 from __init__ import PLUGIN_NAME, PLUGIN_VERSION, PLUGIN_DESC
 from config_store import load_config, save_config, is_suspicious_vpn_ip
-from service_control import is_daemon_running, get_live_status, service_cmd
+from service_control import (
+    is_daemon_running,
+    get_live_status,
+    service_cmd,
+    reload_enigma2_bouquets,
+)
+from bouquet_watcher import BouquetWatcher
 from config_screen import IPTVLineShareConfigScreen
 from bouquet_screen import IPTVLineShareBouquetsScreen
 from slave_push_screen import IPTVLineShareSlavePushScreen
 from log_screen import IPTVLineShareLogScreen
+
+
+class EnigmaBouquetWatcherController:
+    """Runs BouquetWatcher polling safely inside Enigma2's main thread."""
+
+    def __init__(self):
+        self.watcher = None
+        self.timer = None
+        self.running = False
+
+    def start(self):
+        if self.running:
+            return
+        if self.watcher is None:
+            self.watcher = BouquetWatcher(
+                on_reload_enigma2=reload_enigma2_bouquets,
+                run_async=True,
+                check_on_startup=True,
+            )
+        if self.timer is None:
+            self.timer = eTimer()
+            self.timer.callback.append(self._on_tick)
+        self.timer.start(2000, False)
+        self.running = True
+
+    def stop(self):
+        if self.timer is not None:
+            try:
+                self.timer.stop()
+            except Exception:
+                pass
+        self.running = False
+
+    def notify_config_changed(self):
+        if self.watcher is not None:
+            self.watcher.invalidate_config()
+
+    def _on_tick(self):
+        if self.watcher is not None:
+            self.watcher.poll()
+
+
+WATCHER_CONTROLLER = EnigmaBouquetWatcherController()
 
 
 class IPTVLineShareMainScreen(Screen):
@@ -71,6 +120,7 @@ class IPTVLineShareMainScreen(Screen):
         running = is_daemon_running()
         st = get_live_status(port) if running else None
         warn = "\nWARNING: Master IP looks like a VPN/loopback IP! Fix it in Settings." if is_suspicious_vpn_ip(master_ip) else ""
+        bmx_auto = f"ON ({int(cfg.get('bouquet_debounce_sec', 10))}s)" if cfg.get("auto_convert_bmx", True) else "OFF"
 
         if st:
             ch = st.get("current_channel_id") or "Idle (line free)"
@@ -79,17 +129,21 @@ class IPTVLineShareMainScreen(Screen):
             txt = (
                 f"{PLUGIN_NAME} v{PLUGIN_VERSION} | Status: RUNNING (Port {port})\n"
                 f"Master LAN IP: {master_ip} | Active channel: {ch} | Clients: {cls} | Traffic: {mb} MB\n"
-                f"Policy: {cfg.get('sync_policy')} | Mapped channels: {st.get('map_channels', 0)}{warn}"
+                f"Policy: {cfg.get('sync_policy')} | Auto-BMX: {bmx_auto} | Mapped channels: {st.get('map_channels', 0)}{warn}"
             )
         else:
             txt = (
                 f"{PLUGIN_NAME} v{PLUGIN_VERSION} | Status: STOPPED\n"
-                f"Master LAN IP: {master_ip} | Auto-start: {'Yes' if cfg.get('enabled') else 'No'}{warn}"
+                f"Master LAN IP: {master_ip} | Auto-start: {'Yes' if cfg.get('enabled') else 'No'} | Auto-BMX: {bmx_auto}{warn}"
             )
         self["status"].setText(txt)
 
     def open_config(self):
-        self.session.openWithCallback(lambda *_: self.update_status(), IPTVLineShareConfigScreen)
+        self.session.openWithCallback(self._on_config_closed, IPTVLineShareConfigScreen)
+
+    def _on_config_closed(self, *args):
+        WATCHER_CONTROLLER.notify_config_changed()
+        self.update_status()
 
     def run_selected(self):
         cur = self["menu"].getCurrent()
@@ -106,6 +160,7 @@ class IPTVLineShareMainScreen(Screen):
                 cfg["enabled"] = True
                 save_config(cfg)
                 service_cmd("start")
+            WATCHER_CONTROLLER.notify_config_changed()
             self.update_status()
         elif act == "restart":
             service_cmd("restart")
@@ -113,7 +168,10 @@ class IPTVLineShareMainScreen(Screen):
         elif act == "config":
             self.open_config()
         elif act == "bouquets":
-            self.session.open(IPTVLineShareBouquetsScreen)
+            self.session.openWithCallback(
+                lambda *_: WATCHER_CONTROLLER.notify_config_changed(),
+                IPTVLineShareBouquetsScreen,
+            )
         elif act == "slave_push":
             self.session.open(IPTVLineShareSlavePushScreen)
         elif act == "log":
@@ -136,6 +194,10 @@ def autostart(reason, **kwargs):
         cfg = load_config()
         if cfg.get("enabled", True) and not is_daemon_running():
             service_cmd("start")
+        if kwargs.get("session") is not None:
+            WATCHER_CONTROLLER.start()
+    elif reason == 1:
+        WATCHER_CONTROLLER.stop()
 
 
 def main(session, **kwargs):
@@ -151,7 +213,7 @@ def Plugins(**kwargs):
             fnc=main,
         ),
         PluginDescriptor(
-            where=PluginDescriptor.WHERE_AUTOSTART,
+            where=[PluginDescriptor.WHERE_AUTOSTART, PluginDescriptor.WHERE_SESSIONSTART],
             fnc=autostart,
         ),
     ]

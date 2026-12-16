@@ -103,6 +103,11 @@ def default_config():
         "sync_policy": "bidirectional",
         "mirror_channel_name": "MIRROR LIVING ROOM (Master)",
         "mirror_watch_sat": True,
+        "auto_convert_bmx": True,
+        "bouquet_debounce_sec": 10,
+        "auto_sync_slaves_mode": "off",
+        "managed_bouquets": [],
+        "excluded_bouquets": [],
         "channel_map_file": DEFAULT_MAP_FILE,
         "slaves": [
             {
@@ -160,6 +165,10 @@ def load_config(path=DEFAULT_CONFIG_FILE):
             for k, v in loaded.items():
                 if k != "slaves":
                     cfg[k] = v
+            if not isinstance(cfg.get("managed_bouquets"), list):
+                cfg["managed_bouquets"] = []
+            if not isinstance(cfg.get("excluded_bouquets"), list):
+                cfg["excluded_bouquets"] = []
             if isinstance(loaded.get("slaves"), list):
                 for idx in range(min(3, len(loaded["slaves"]))):
                     if isinstance(loaded["slaves"][idx], dict):
