@@ -6,6 +6,7 @@ from Components.MenuList import MenuList
 from Components.Sources.StaticText import StaticText
 from config_store import load_config, save_config, DEFAULT_BACKUP_DIR
 from bouquet_manager import list_iptv_bouquets, enable_relay_for_bouquets, restore_direct_bouquets
+from bouquet_watcher import sync_epg_channels_xml
 from service_control import reload_enigma2_bouquets, reload_daemon_config
 
 
@@ -68,16 +69,19 @@ class IPTVLineShareBouquetsScreen(Screen):
         if not cur or not cur[1]:
             return
         b = cur[1]
+        port = int(self.cfg.get("port", 8888))
+        map_file = self.cfg.get("channel_map_file")
         self._mark_bouquet_mode(b["file"], relay_enabled=True)
         conv, total = enable_relay_for_bouquets(
             [b["path"]],
-            int(self.cfg.get("port", 8888)),
+            port,
             self.cfg.get("master_lan_ip", "127.0.0.1"),
-            self.cfg.get("channel_map_file"),
+            map_file,
             DEFAULT_BACKUP_DIR,
         )
+        sync_epg_channels_xml(map_file, relay_port=port)
         reload_enigma2_bouquets()
-        reload_daemon_config(int(self.cfg.get("port", 8888)))
+        reload_daemon_config(port)
         self._refresh()
         self.session.open(
             MessageBox,

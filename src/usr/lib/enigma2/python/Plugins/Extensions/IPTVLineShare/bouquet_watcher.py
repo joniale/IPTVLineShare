@@ -1,5 +1,8 @@
 # -*- coding: utf-8 -*-
+import glob
+import json
 import os
+import re
 import threading
 import time
 
@@ -17,17 +20,142 @@ from config_store import (
 from service_control import reload_daemon_config
 from slave_sync import push_master_bouquets
 
+DEFAULT_EPG_IMPORT_DIR = "/etc/epgimport"
+
+
+def _build_epg_ref_index(cmap):
+    """
+    Build a lookup index keyed by (int(field3, 16), int(field4, 16), int(field5, 16))
+    from channel_map.json 'solo' service refs so channels with stream_id > 65535
+    (split across fields 3 and 4 by BMX) match deterministically.
+    """
+    index = {}
+    if not isinstance(cmap, dict):
+        return index
+    for dec_sid, info in cmap.items():
+        if not isinstance(info, dict) or not info.get("solo"):
+            continue
+        sp = info["solo"].split(":")
+        if len(sp) < 10:
+            continue
+        try:
+            key = (int(sp[3], 16), int(sp[4], 16), int(sp[5], 16))
+        except ValueError:
+            continue
+        index[key] = (str(dec_sid), ":".join(sp[:10]))
+    return index
+
+
+def _compute_target_epg_sref(old_sref, ref_index, relay_port):
+    parts = old_sref.strip().split(":")
+    if len(parts) < 7:
+        return None
+    try:
+        key = (int(parts[3], 16), int(parts[4], 16), int(parts[5], 16))
+    except ValueError:
+        return None
+    match = ref_index.get(key)
+    if not match:
+        return None
+    dec_sid, hdr = match
+    return f"{hdr}:http%3A//127.0.0.1%3A{int(relay_port)}/live/{dec_sid}.ts"
+
+
+def epg_channels_need_sync(map_file=None, relay_port=8888, epg_dir=DEFAULT_EPG_IMPORT_DIR):
+    """Return True if any BMX channels.xml file has references needing relay sync."""
+    if not epg_dir or not os.path.isdir(epg_dir) or not map_file or not os.path.exists(map_file):
+        return False
+    try:
+        with open(map_file, "r", encoding="utf-8") as f:
+            cmap = json.load(f)
+    except Exception:
+        return False
+
+    ref_index = _build_epg_ref_index(cmap)
+    if not ref_index:
+        return False
+
+    pattern = os.path.join(epg_dir, "bouquetmakerxtream.*.channels.xml")
+    for ch_path in sorted(glob.glob(pattern)):
+        try:
+            with open(ch_path, "r", encoding="utf-8", errors="ignore") as f:
+                for line in f:
+                    if "<channel " in line and "</channel>" in line:
+                        m = re.search(r"<channel\b[^>]*>([^<]+)</channel>", line)
+                        if m:
+                            old_sref = m.group(1).strip()
+                            target = _compute_target_epg_sref(old_sref, ref_index, relay_port)
+                            if target and old_sref != target:
+                                return True
+        except Exception:
+            pass
+    return False
+
+
+def sync_epg_channels_xml(map_file=None, relay_port=8888, epg_dir=DEFAULT_EPG_IMPORT_DIR):
+    """
+    Update BouquetMakerXtream *.channels.xml files in /etc/epgimport/ so each
+    <channel> service reference matches the exact local relay service reference
+    from channel_map.json (e.g. 5002:0:1:...http%3A//127.0.0.1%3A8888/live/<id>.ts).
+    """
+    if not epg_dir or not os.path.isdir(epg_dir) or not map_file or not os.path.exists(map_file):
+        return []
+
+    try:
+        with open(map_file, "r", encoding="utf-8") as f:
+            cmap = json.load(f)
+    except Exception:
+        return []
+
+    ref_index = _build_epg_ref_index(cmap)
+    if not ref_index:
+        return []
+
+    relay_port = int(relay_port)
+    updated_paths = []
+    pattern = os.path.join(epg_dir, "bouquetmakerxtream.*.channels.xml")
+    for ch_path in sorted(glob.glob(pattern)):
+        try:
+            with open(ch_path, "r", encoding="utf-8", errors="ignore") as f:
+                content = f.read()
+
+            lines = []
+            file_changed = False
+            for line in content.splitlines():
+                if "<channel " in line and "</channel>" in line:
+                    m = re.search(r"(<channel\b[^>]*>)([^<]+)(</channel>)", line)
+                    if m:
+                        open_tag, old_sref, close_tag = m.groups()
+                        new_sref = _compute_target_epg_sref(old_sref, ref_index, relay_port)
+                        if new_sref and old_sref.strip() != new_sref:
+                            line = line[:m.start()] + f"{open_tag}{new_sref}{close_tag}" + line[m.end():]
+                            file_changed = True
+                lines.append(line)
+
+            if file_changed:
+                tmp_path = ch_path + ".tmp"
+                with open(tmp_path, "w", encoding="utf-8") as f:
+                    f.write("\n".join(lines) + "\n")
+                os.replace(tmp_path, ch_path)
+                updated_paths.append(ch_path)
+        except Exception:
+            pass
+
+    return updated_paths
+
 
 class BouquetWatcher:
     """
-    Watches /etc/enigma2 bouquets for external updates (e.g. BouquetMakerXtream),
-    waits for a quiet settle window (debounce), converts eligible IPTV bouquets
-    to local relay mode atomically, and schedules Enigma2/daemon reloads.
+    Watches /etc/enigma2 bouquets and /etc/epgimport BMX channels.xml files for
+    external updates, waits for a quiet settle window (debounce), converts eligible
+    IPTV bouquets to local relay mode atomically, syncs EPG channels.xml, and
+    schedules Enigma2/daemon reloads.
     """
 
     def __init__(
         self,
         enigma2_dir=ENIGMA2_DIR,
+        epg_dir=DEFAULT_EPG_IMPORT_DIR,
         config_path=DEFAULT_CONFIG_FILE,
         backup_dir=DEFAULT_BACKUP_DIR,
         log_file=DEFAULT_LOG_FILE,
@@ -39,6 +167,7 @@ class BouquetWatcher:
         check_on_startup=True,
     ):
         self.enigma2_dir = enigma2_dir
+        self.epg_dir = epg_dir
         self.config_path = config_path
         self.backup_dir = backup_dir
         self.log_file = log_file
@@ -61,10 +190,16 @@ class BouquetWatcher:
         self._reload_enigma_pending = False
 
         if check_on_startup and self._cfg.get("enabled", True) and self._cfg.get("auto_convert_bmx", True):
-            if self._find_eligible_bouquets(self._cfg):
+            need_bouquets = bool(self._find_eligible_bouquets(self._cfg))
+            need_epg = epg_channels_need_sync(
+                self._cfg.get("channel_map_file"),
+                int(self._cfg.get("port", 8888)),
+                epg_dir=self.epg_dir,
+            )
+            if need_bouquets or need_epg:
                 self._pending_change_ts = self.now_fn()
                 self._logged_pending = True
-                self._log("Detected unconverted IPTV bouquets on startup; scheduling settle check.")
+                self._log("Detected unconverted bouquets or unsynced EPG channels on startup; scheduling settle check.")
 
     def _log(self, msg, level="INFO"):
         ts = time.strftime("%H:%M:%S")
@@ -101,20 +236,33 @@ class BouquetWatcher:
 
     def _scan_stat(self):
         snapshot = {}
-        if not os.path.isdir(self.enigma2_dir):
-            return snapshot
-        try:
-            with os.scandir(self.enigma2_dir) as it:
-                for entry in it:
-                    name = entry.name
-                    if name == "bouquets.tv" or (name.startswith("userbouquet.") and name.endswith(".tv")):
-                        try:
-                            st = entry.stat()
-                            snapshot[name] = (st.st_mtime_ns, st.st_size)
-                        except OSError:
-                            pass
-        except OSError:
-            pass
+        if os.path.isdir(self.enigma2_dir):
+            try:
+                with os.scandir(self.enigma2_dir) as it:
+                    for entry in it:
+                        name = entry.name
+                        if name == "bouquets.tv" or (name.startswith("userbouquet.") and name.endswith(".tv")):
+                            try:
+                                st = entry.stat()
+                                snapshot[name] = (st.st_mtime_ns, st.st_size)
+                            except OSError:
+                                pass
+            except OSError:
+                pass
+
+        if self.epg_dir and os.path.isdir(self.epg_dir):
+            try:
+                with os.scandir(self.epg_dir) as it:
+                    for entry in it:
+                        name = entry.name
+                        if name.startswith("bouquetmakerxtream.") and name.endswith(".channels.xml"):
+                            try:
+                                st = entry.stat()
+                                snapshot[f"epg:{name}"] = (st.st_mtime_ns, st.st_size)
+                            except OSError:
+                                pass
+            except OSError:
+                pass
         return snapshot
 
     def _is_eligible_filename(self, fname, cfg):
@@ -160,30 +308,46 @@ class BouquetWatcher:
     def _run_conversion_job(self, cfg):
         with self._work_lock:
             try:
-                candidates = self._find_eligible_bouquets(cfg)
-                if not candidates:
-                    return
-
                 relay_port = int(cfg.get("port", 8888))
                 master_ip = cfg.get("master_lan_ip", "127.0.0.1")
                 map_file = cfg.get("channel_map_file")
+                candidates = self._find_eligible_bouquets(cfg)
 
-                conv, total = enable_relay_for_bouquets(
-                    candidates,
-                    relay_port,
-                    master_ip,
+                conv = 0
+                total = 0
+                if candidates:
+                    conv, total = enable_relay_for_bouquets(
+                        candidates,
+                        relay_port,
+                        master_ip,
+                        map_file,
+                        self.backup_dir,
+                    )
+
+                epg_updated_paths = sync_epg_channels_xml(
                     map_file,
-                    self.backup_dir,
+                    relay_port=relay_port,
+                    epg_dir=self.epg_dir,
                 )
 
-                # Update snapshot only for the files we touched so any concurrent external
-                # writes to other bouquets will still be detected on the next poll.
+                # Update snapshot only for files modified by the watcher so concurrent external
+                # writes to other files are never suppressed.
                 with self._state_lock:
                     for bpath in candidates:
                         bname = os.path.basename(bpath)
                         st_tuple = self._stat_file(bpath)
                         if st_tuple is not None:
                             self._last_snapshot[bname] = st_tuple
+                    for ch_path in epg_updated_paths:
+                        key = f"epg:{os.path.basename(ch_path)}"
+                        st_tuple = self._stat_file(ch_path)
+                        if st_tuple is not None:
+                            self._last_snapshot[key] = st_tuple
+
+                if epg_updated_paths:
+                    self._log(
+                        f"Synchronized {len(epg_updated_paths)} EPG channels.xml file(s) with local relay service refs."
+                    )
 
                 if conv > 0:
                     self._log(
@@ -248,7 +412,7 @@ class BouquetWatcher:
                 self._pending_change_ts = now
                 if not self._logged_pending:
                     self._logged_pending = True
-                    self._log(f"Bouquet change detected; waiting {int(debounce_sec)}s settle time.")
+                    self._log(f"Bouquet or EPG file change detected; waiting {int(debounce_sec)}s settle time.")
                 return reloaded_enigma
 
             if self._pending_change_ts is not None and (now - self._pending_change_ts) >= debounce_sec:

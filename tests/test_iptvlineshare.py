@@ -112,18 +112,21 @@ class TestIPTVLineShare(unittest.TestCase):
             with open(bpath, "r", encoding="utf-8") as f:
                 self.assertEqual(f.read(), original)
 
-    def test_bouquet_watcher_debounce_and_bmx_conversion(self):
+    def test_bouquet_watcher_debounce_bmx_and_epg_sync(self):
         with tempfile.TemporaryDirectory() as tmp:
             e2_dir = os.path.join(tmp, "enigma2")
+            epg_dir = os.path.join(tmp, "epgimport")
             cfg_dir = os.path.join(e2_dir, "iptvlineshare")
             bak_dir = os.path.join(cfg_dir, "backups")
             os.makedirs(cfg_dir, exist_ok=True)
+            os.makedirs(epg_dir, exist_ok=True)
             cfg_path = os.path.join(cfg_dir, "config.json")
             map_path = os.path.join(cfg_dir, "channel_map.json")
             log_path = os.path.join(tmp, "watcher.log")
 
             cfg = config_store.default_config()
             cfg["master_lan_ip"] = "192.168.1.169"
+            cfg["port"] = 8888
             cfg["bouquet_debounce_sec"] = 10
             cfg["channel_map_file"] = map_path
             cfg["auto_convert_bmx"] = True
@@ -137,6 +140,7 @@ class TestIPTVLineShare(unittest.TestCase):
             reloads = {"enigma2": 0, "daemon": 0}
             watcher = bouquet_watcher.BouquetWatcher(
                 enigma2_dir=e2_dir,
+                epg_dir=epg_dir,
                 config_path=cfg_path,
                 backup_dir=bak_dir,
                 log_file=log_path,
@@ -154,17 +158,27 @@ class TestIPTVLineShare(unittest.TestCase):
                 f.write(
                     "#NAME Germany\n"
                     "#SERVICE 5002:0:1:0:5928:261d:0:0:0:0:http%3A//tv.example%3A80/live/u/p/22824.m3u8:Das Erste HD DE\n"
+                    "#SERVICE 5002:0:1:1:eba2:261d:0:0:0:0:http%3A//tv.example%3A80/live/u/p/125857.m3u8:Kabel Eins DE\n"
                 )
             watcher.poll()
             self.assertEqual(reloads["enigma2"], 0)
 
-            # After 6s (before 10s settle), BMX writes second bouquet -> must reset debounce!
+            # After 6s (before 10s settle), BMX writes second bouquet and channels.xml -> resets debounce
             clock.advance(6.0)
             bmx_es = os.path.join(e2_dir, "userbouquet.bouquetmakerxtream_live_ES.tv")
             with open(bmx_es, "w", encoding="utf-8") as f:
                 f.write(
                     "#NAME Spain\n"
                     "#SERVICE 5002:0:1:2:ab95:261d:0:0:0:0:http%3A//tv.example%3A80/live/u/p/174995.m3u8:DAZN MotoGP ES\n"
+                )
+            epg_xml = os.path.join(epg_dir, "bouquetmakerxtream.IPTVLuxus.channels.xml")
+            with open(epg_xml, "w", encoding="utf-8") as f:
+                f.write(
+                    '<?xml version="1.0" encoding="utf-8"?>\n'
+                    "<channels>\n"
+                    '\t<channel id="DasErste.de">1:0:1:0:5928:261d:0:0:0:0:http%3a//example.m3u8</channel><!-- Das Erste HD DE -->\n'
+                    '\t<channel id="KabelEins.de">1:0:1:1:eba2:261d:0:0:0:0:http%3a//example.m3u8</channel><!-- Kabel Eins DE -->\n'
+                    "</channels>\n"
                 )
             watcher.poll()
             self.assertEqual(reloads["enigma2"], 0)
@@ -174,7 +188,7 @@ class TestIPTVLineShare(unittest.TestCase):
             watcher.poll()
             self.assertEqual(reloads["enigma2"], 0)
 
-            # +3s (total 11s quiet after last write) -> converts both, reloads daemon & Enigma2
+            # +3s (total 11s quiet after last write) -> converts bouquets, syncs EPG XML, reloads daemon & Enigma2
             clock.advance(3.0)
             watcher.poll()
             self.assertEqual(reloads["daemon"], 1)
@@ -186,6 +200,17 @@ class TestIPTVLineShare(unittest.TestCase):
                 self.assertIn("http%3A//127.0.0.1%3A8888/live/174995.ts", f.read())
             with open(sat_path, "r", encoding="utf-8") as f:
                 self.assertIn("1:0:19:2B8E:3F2:1:C00000:0:0:0::3sat HD", f.read())
+
+            with open(epg_xml, "r", encoding="utf-8") as f:
+                epg_content = f.read()
+            self.assertIn(
+                '<channel id="DasErste.de">5002:0:1:0:5928:261d:0:0:0:0:http%3A//127.0.0.1%3A8888/live/22824.ts</channel><!-- Das Erste HD DE -->',
+                epg_content,
+            )
+            self.assertIn(
+                '<channel id="KabelEins.de">5002:0:1:1:eba2:261d:0:0:0:0:http%3A//127.0.0.1%3A8888/live/125857.ts</channel><!-- Kabel Eins DE -->',
+                epg_content,
+            )
 
             # Next poll must NOT re-trigger on watcher's own writes
             clock.advance(15.0)
