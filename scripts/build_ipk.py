@@ -7,7 +7,7 @@ import time
 from pathlib import Path
 
 PKG_NAME = "enigma2-plugin-extensions-iptvlineshare"
-PKG_VERSION = "1.1.0"
+PKG_VERSION = "1.1.1"
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
 SRC_DIR = ROOT_DIR / "src"

@@ -2,7 +2,7 @@
 set -e
 
 PKG="enigma2-plugin-extensions-iptvlineshare"
-VER="1.1.0"
+VER="1.1.1"
 WORK="/tmp/ipk_build_$$"
 
 mkdir -p "$WORK/CONTROL" "$WORK/data"
