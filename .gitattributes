@@ -61,3 +61,7 @@
 #*.PDF   diff=astextplain
 #*.rtf   diff=astextplain
 #*.RTF   diff=astextplain
+
+*.py text eol=lf
+*.sh text eol=lf
+src/etc/init.d/iptvlineshare text eol=lf

@@ -103,7 +103,7 @@ def build_ipk():
             fpath = Path(root) / fname
             raw = fpath.read_bytes()
             if fpath.suffix in TEXT_EXTS or fname == "iptvlineshare":
-                raw = raw.replace(b"\r\n", b"\n")
+                raw = raw.replace(b"\r\n", b"\n").replace(b"\r", b"\n")
             mode = 0o755 if fname in EXEC_NAMES else 0o644
             arc = f"./{rel_dir}/{fname}" if rel_dir != "." else f"./{fname}"
             data_entries.append((arc, raw, mode, False))

@@ -96,9 +96,9 @@ Or on the receiver / Linux using `build_ipk.sh` (requires `ar` from `binutils`):
     find /tmp/IPTVLineShare -type f \( -name "*.py" -o -name "*.sh" -o -name "iptvlineshare" \) -exec sh -c 'tr -d "\r" < "$1" > "$1.tmp" && mv "$1.tmp" "$1"' _ {} \;
     cd /tmp/IPTVLineShare/scripts && sh build_ipk.sh
 
-This builds `enigma2-plugin-extensions-iptvlineshare_1.1.0_all.ipk`. Install on the Master with:
+This builds `enigma2-plugin-extensions-iptvlineshare_1.1.1_all.ipk`. Install on the Master with:
 
-    opkg install /tmp/enigma2-plugin-extensions-iptvlineshare_1.1.0_all.ipk
+    opkg install /tmp/enigma2-plugin-extensions-iptvlineshare_1.1.1_all.ipk
     update-rc.d iptvlineshare defaults 99
     /etc/init.d/iptvlineshare start
 

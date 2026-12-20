@@ -8,9 +8,16 @@ INIT_SCRIPT = "/etc/init.d/iptvlineshare"
 
 
 def service_cmd(action):
-    if os.path.exists(INIT_SCRIPT):
+    if not os.path.exists(INIT_SCRIPT):
+        return None
+    try:
         return subprocess.run([INIT_SCRIPT, action], capture_output=True, text=True)
-    return None
+    except PermissionError:
+        try:
+            os.chmod(INIT_SCRIPT, 0o755)
+        except OSError:
+            pass
+        return subprocess.run(["/bin/sh", INIT_SCRIPT, action], capture_output=True, text=True)
 
 
 def is_daemon_running():
